@@ -539,16 +539,23 @@
     // conecta na LATERAL dela, na altura do centro.
     var poleW = Math.max(1, 2 * scale);
     if (MOBILE) {
+      // o poste desce no ACOSTAMENTO (mundo: além da borda neon, do lado do texto),
+      // não rente à caixa — senão ele planta no meio do asfalto. O braço horizontal
+      // estica do poste até a LATERAL da caixa, na altura do centro.
       var ladoEsq = (j % 2 === 0);
-      var arm  = Math.max(6, 24 * scale);                 // braço horizontal do L
-      var poX  = ladoEsq ? (x - arm) : (x + boxW + arm);  // onde o poste desce
-      var lpH  = Math.max(0, groundY - cy);               // poste: centro da caixa → chão
+      var shored  = ROAD.halfW + 0.45;
+      var poX = project((ladoEsq ? -shored : shored) + curveOffset(z), roadRise(z) + yOff, z).x + ROAD.shift;
+      var lpH = Math.max(0, groundY - cy);                // poste: altura do braço → chão
       if (lpH > 0.5) {
         var pgm = ctx.createLinearGradient(0, cy, 0, cy + lpH);
         pgm.addColorStop(0, 'rgba(0,255,174,.85)');
         pgm.addColorStop(1, 'rgba(0,255,174,.18)');
-        ctx.fillStyle = 'rgba(0,255,174,.75)';            // braço: poste → lateral da caixa
-        ctx.fillRect(ladoEsq ? poX : x + boxW, cy - poleW / 2, arm, Math.max(1, poleW * 0.9));
+        var lado = ladoEsq ? x : x + boxW;                // lateral da caixa que recebe o braço
+        var armW = ladoEsq ? (lado - poX) : (poX - lado);
+        if (armW > 0.5) {                                 // braço só se o poste está p/ fora da caixa
+          ctx.fillStyle = 'rgba(0,255,174,.75)';
+          ctx.fillRect(Math.min(poX, lado), cy - poleW / 2, armW, Math.max(1, poleW * 0.9));
+        }
         ctx.fillStyle = pgm;
         ctx.fillRect(poX - poleW / 2, cy, poleW, lpH);
       }
