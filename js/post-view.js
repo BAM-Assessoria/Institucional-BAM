@@ -45,6 +45,15 @@ async function render() {
     const scheduled = publishMs(p) > Date.now();
     if (scheduled && !params.has('preview')) { fail('Esse artigo ainda não foi publicado.'); return; }
 
+    // Post já publicado que ganhou página estática no build (/blog/<slug>):
+    // leva o leitor (e o Google) para ela, que é a versão indexável.
+    if (!scheduled) {
+      try {
+        const res = await fetch(`/blog/${encodeURIComponent(slug)}`, { method: 'HEAD', cache: 'no-store' });
+        if (res.ok) { location.replace(`/blog/${encodeURIComponent(slug)}`); return; }
+      } catch (e) { /* segue renderizando aqui mesmo */ }
+    }
+
     document.title = `${p.title} | Blog BAM Assessoria`;
     if (titleEl) titleEl.textContent = p.title;
     if (metaEl) {

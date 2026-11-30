@@ -45,6 +45,99 @@ const team = J('data/team.json') || [];
 const clients = J('data/clients.json') || [];
 const posts = (J('data/posts.json') || []).slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
 
+/* ---------- Posts publicados pelo painel /admin (Firestore) ----------
+   Os posts do painel são lidos no navegador por /blog/post?slug=..., página
+   que é noindex. Para o Google indexar, o build busca no Firestore (API REST,
+   leitura pública) os posts deste site que JÁ estão no ar e gera cada um como
+   página estática em /blog/<slug>, igual aos posts antigos: entram no índice
+   do blog, na home e no sitemap.xml. Posts agendados ficam de fora até a hora
+   chegar e o próximo build rodar (ver .github/workflows/deploy-diario.yml).
+   A capa é baixada para assets/img/blog/painel/ para não depender do Storage
+   na CSP das páginas estáticas. */
+const FIREBASE_PROJECT = 'bam-site-fb9d5';
+const panelPosts = await fetchPanelPosts();
+if (panelPosts.length) {
+  posts.push(...panelPosts);
+  posts.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+}
+// Links internos no formato do painel (/blog/post?slug=X) passam a apontar
+// para a página estática quando ela existe.
+{
+  const slugs = new Set(posts.map((p) => p.slug));
+  const re = /href="(?:https?:\/\/(?:www\.)?bamassessoria\.com(?:\.br)?)?(?:\/blog\/|\.\.\/blog\/|\.\/)?post\?slug=([a-z0-9-]+)"/g;
+  posts.forEach((p) => {
+    if (p.bodyHtml) p.bodyHtml = p.bodyHtml.replace(re, (m, s) => (slugs.has(s) ? `href="../blog/${s}"` : m));
+  });
+}
+
+function fsValue(v) {
+  if (!v || typeof v !== 'object') return null;
+  if ('stringValue' in v) return v.stringValue;
+  if ('timestampValue' in v) return v.timestampValue;
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('doubleValue' in v) return v.doubleValue;
+  if ('booleanValue' in v) return v.booleanValue;
+  return null;
+}
+
+async function fetchPanelPosts() {
+  const base = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT}/databases/(default)/documents/posts`;
+  const docs = [];
+  try {
+    let token = '';
+    do {
+      const res = await fetch(`${base}?pageSize=300${token ? '&pageToken=' + encodeURIComponent(token) : ''}`);
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const j = await res.json();
+      for (const d of j.documents || []) {
+        const p = {};
+        for (const [k, v] of Object.entries(d.fields || {})) p[k] = fsValue(v);
+        docs.push(p);
+      }
+      token = j.nextPageToken || '';
+    } while (token);
+  } catch (e) {
+    // No deploy automático, falhar aqui tiraria os posts do painel do ar.
+    if (process.env.CI) throw new Error('Não foi possível ler os posts do painel no Firestore: ' + e.message);
+    console.warn(`AVISO: posts do painel indisponíveis (${e.message}); seguindo só com os posts estáticos.`);
+    return [];
+  }
+  const now = Date.now();
+  const staticSlugs = new Set(posts.map((p) => p.slug));
+  const live = docs.filter((p) => (p.site || 'bam') === 'bam' && p.slug && p.title && p.bodyHtml
+    && !staticSlugs.has(p.slug) && publishMsOf(p) <= now);
+  const out = [];
+  for (const p of live) {
+    out.push({
+      slug: p.slug, title: p.title, date: p.date || new Date(publishMsOf(p)).toISOString().slice(0, 10),
+      category: p.category || '', excerpt: p.excerpt || '', bodyHtml: p.bodyHtml,
+      cover: await saveCover(p), fromPanel: true,
+    });
+  }
+  if (out.length) console.log(`Posts do painel publicados como página estática: ${out.length}`);
+  return out;
+}
+
+function publishMsOf(p) {
+  return Date.parse(p.publishAt || '') || Date.parse(p.createdAt || '') || Date.parse(p.date || '') || 0;
+}
+
+async function saveCover(p) {
+  if (!p.coverUrl) return null;
+  try {
+    const res = await fetch(p.coverUrl);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const type = res.headers.get('content-type') || '';
+    const ext = type.includes('png') ? 'png' : type.includes('webp') ? 'webp' : 'jpg';
+    mkdirSync('assets/img/blog/painel', { recursive: true });
+    writeFileSync(`assets/img/blog/painel/${p.slug}.${ext}`, Buffer.from(await res.arrayBuffer()));
+    return `painel/${p.slug}.${ext}`;
+  } catch (e) {
+    console.warn(`AVISO: capa do post "${p.slug}" não baixou (${e.message}); o post sai sem capa.`);
+    return null;
+  }
+}
+
 // Portfólio: fonte única para a galeria de portifolio.html e o deck 3D da home.
 const pf = J('data/portfolio.json') || { trabalhos: [], deck: [] };
 const works = pf.trabalhos || [];
@@ -134,7 +227,7 @@ function injectPortfolio() {
 }
 
 /* ---------- <head> com CSP (hash do JSON-LD inline) ---------- */
-function head({ prefix, title, desc, path, jsonLd, ogType = 'website', firebase = false, noindex = false }) {
+function head({ prefix, title, desc, path, jsonLd, ogType = 'website', firebase = false, noindex = false, image = '' }) {
   const ld = jsonLd || JSON.stringify({
     '@context': 'https://schema.org', '@type': 'Organization',
     name: SITE.name, alternateName: 'B.A.M.',
@@ -196,7 +289,7 @@ function head({ prefix, title, desc, path, jsonLd, ogType = 'website', firebase 
 <meta property="og:title" content="${escAttr(title)}">
 <meta property="og:description" content="${escAttr(desc)}">
 <meta property="og:url" content="${canonical}">
-<meta name="twitter:card" content="summary_large_image">
+${image ? `<meta property="og:image" content="${escAttr(image)}">\n` : ''}<meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#050505">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -284,11 +377,11 @@ function waFloat() {
 
 // `chrome: false` gera a página sem menu, rodapé e botão flutuante do WhatsApp.
 // Serve para landing pages, onde cada link a mais é uma rota de fuga da conversão.
-function page({ prefix, bodyClass = '', title, desc, path, active, hasLoader = false, jsonLd, ogType, content, firebase = false, noindex = false, extraScripts = '', portfolio = true, chrome = true }) {
+function page({ prefix, bodyClass = '', title, desc, path, active, hasLoader = false, jsonLd, ogType, content, firebase = false, noindex = false, extraScripts = '', portfolio = true, chrome = true, image = '' }) {
   return `<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-${head({ prefix, title, desc, path, jsonLd, ogType, firebase, noindex })}
+${head({ prefix, title, desc, path, jsonLd, ogType, firebase, noindex, image })}
 </head>
 <body${bodyClass ? ` class="${bodyClass}"` : ''}>
 <a class="skip-link" href="#main">Pular para o conteúdo</a>
@@ -893,6 +986,7 @@ function buildPost(p, prev, next) {
     publisher: { '@type': 'Organization', name: SITE.name },
     mainEntityOfPage: SITE.url + '/blog/' + p.slug,
     description: p.excerpt || undefined,
+    image: p.cover ? SITE.url + '/assets/img/blog/' + p.cover : undefined,
   });
   const content = `<header class="page-head">
   <div class="hero-grid"></div>
@@ -932,6 +1026,7 @@ ${p.bodyHtml}
     prefix, title: p.title + ' | Blog BAM Assessoria',
     desc: p.excerpt || ('Artigo do blog da BAM Assessoria: ' + p.title),
     path: '/blog/' + p.slug, active: 'blog', ogType: 'article', jsonLd, content, portfolio: false,
+    image: p.cover ? SITE.url + '/assets/img/blog/' + p.cover : '',
   });
 }
 

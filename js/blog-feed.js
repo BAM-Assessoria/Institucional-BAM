@@ -21,9 +21,12 @@ async function load() {
     const { collection, getDocs, query, where } = fs;
     const snap = await getDocs(query(collection(db, 'posts'), where('site', '==', 'bam')));
     const now = Date.now();
+    // Posts que o build já gerou como página estática estão na grade; não duplica.
+    const staticSlugs = new Set([...grid.querySelectorAll('a.pcard')]
+      .map((a) => (a.getAttribute('href') || '').split('/').pop()));
     const posts = snap.docs
       .map((d) => ({ ...d.data(), slug: d.data().slug || d.id }))
-      .filter((p) => publishMs(p) <= now)
+      .filter((p) => publishMs(p) <= now && !staticSlugs.has(p.slug))
       .sort((a, b) => publishMs(b) - publishMs(a));
     if (!posts.length) return;
 

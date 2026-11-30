@@ -1,0 +1,36 @@
+# Deploy diário do site (Firebase Hosting).
+# Roda o tools/build.mjs, que transforma em página estática os posts do painel
+# /admin que já entraram no ar (inclusive os agendados), e publica o site.
+# Precisa do secret FIREBASE_SERVICE_ACCOUNT_BAM_SITE_FB9D5 no repositório
+# (criado por `firebase init hosting:github`). Também dá para rodar na mão em
+# Actions → "Deploy diário do site" → Run workflow.
+name: Deploy diário do site
+
+on:
+  schedule:
+    - cron: '5 12 * * *'   # 09:05 em Brasília (UTC-3)
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-hosting
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Gerar o site
+        run: node tools/build.mjs
+        env:
+          CI: 'true'
+      - name: Publicar no Firebase Hosting
+        uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_BAM_SITE_FB9D5 }}
+          channelId: live
+          projectId: bam-site-fb9d5

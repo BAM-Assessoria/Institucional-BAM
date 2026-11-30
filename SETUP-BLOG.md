@@ -129,10 +129,15 @@ nova URL. Nenhum código depende do nome `admin`.
 **Os posts antigos somem?** Não. Eles continuam como HTML estático em `/blog/`.
 O painel só adiciona posts novos por cima.
 
-**E o SEO dos posts novos?** Os posts do painel são renderizados no navegador
-(não são HTML pré-gerado), então têm menos força de SEO que os antigos. Para um
-artigo muito estratégico, vale gerar ele de forma estática (via `data/posts.json`
-+ `build.mjs`) como os antigos.
+**E o SEO dos posts novos?** O `tools/build.mjs` busca no Firestore os posts
+do painel que já estão no ar e gera cada um como página estática em
+`/blog/<slug>` (com título, descrição, canonical, capa e dados estruturados),
+igual aos posts antigos: eles entram no índice do blog, na home e no
+`sitemap.xml`. O endereço `/blog/post?slug=...` continua funcionando e leva para
+a página estática quando ela existe. Um post agendado só ganha a página estática
+no primeiro build depois da hora de publicação; o deploy automático diário
+(`.github/workflows/deploy-diario.yml`, 9h05) cuida disso. Sem ele, rode
+`build.bat` e `firebase deploy --only hosting` depois que o post entrar no ar.
 
 **Um post programado é secreto até a hora?** Ele não aparece em nenhum blog,
 lista ou busca do site, mas a coleção `posts` tem leitura pública nas regras
