@@ -45,6 +45,13 @@ const team = J('data/team.json') || [];
 const clients = J('data/clients.json') || [];
 const posts = (J('data/posts.json') || []).slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
 
+// Portfólio: fonte única para a galeria de portifolio.html e o deck 3D da home.
+const pf = J('data/portfolio.json') || { trabalhos: [], deck: [] };
+const works = pf.trabalhos || [];
+const deckWorks = (pf.deck || [])
+  .map(slug => works.find(w => w.slug === slug) || (console.warn(`AVISO: deck aponta para "${slug}", que não existe em trabalhos.`), null))
+  .filter(Boolean);
+
 const esc = (s = '') => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const escAttr = (s = '') => esc(s).replace(/"/g, '&quot;');
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -57,6 +64,73 @@ function fmtDate(iso) {
 function readingTime(html) {
   const words = String(html).replace(/<[^>]+>/g, ' ').split(/\s+/).filter(Boolean).length;
   return Math.max(1, Math.round(words / 200));
+}
+
+/* ---------- portfólio (data/portfolio.json) ---------- */
+// Legenda de apoio: a métrica quando o resultado é comprovadamente deste cliente,
+// senão a nota do segmento. Nunca a categoria — ela já aparece na etiqueta do card.
+function workNote(w) {
+  return w.metrica ? `${w.metrica} ${w.resultado || ''}`.trim() : (w.nota || '');
+}
+function workAlt(w) {
+  return `Criativo de ${String(w.tag).toLowerCase()} da BAM para ${w.cliente} — ${w.titulo}`;
+}
+
+// Deck 3D da home: só o criativo, sem tarja nem rótulo. Todas as peças já trazem
+// a logo ou o @ do cliente no rodapé — o overlay cobria justamente essa marca.
+// O cliente vai em data-client: o deck.js lê dali para o leitor de tela.
+function deckCards(prefix) {
+  return deckWorks.map(w => `        <div class="deck-card" data-client="${escAttr(w.cliente)}"><img src="${prefix}portifolio/web/${w.slug}.webp" alt="${escAttr(workAlt(w))}" loading="lazy" decoding="async"></div>`).join('\n');
+}
+
+// Galeria de portifolio.html: título = PEÇA, linha de apoio = CLIENTE.
+function portfolioGrid() {
+  return works.map(w => {
+    // spans (e não divs): o card é um <button>, que só aceita conteúdo de frase
+    const metric = w.metrica ? `<span class="wmetric">${esc(w.metrica)}</span>` : '';
+    // A legenda fica FORA da imagem: toda peça traz a logo do cliente no rodapé,
+    // e o texto sobreposto cobria justamente essa marca.
+    return `      <button class="work" data-cat="${escAttr(w.cat)}" data-full="portifolio/web/${w.slug}.webp" data-title="${escAttr(w.titulo)}" data-seg="${escAttr(w.cliente + ' · ' + w.tag)}" aria-label="Ampliar criativo: ${escAttr(w.titulo)} — ${escAttr(w.cliente)}">
+        <span class="work-media">
+          <img src="portifolio/web/${w.slug}.webp" alt="${escAttr(workAlt(w))}" loading="lazy" decoding="async" width="1080" height="1350">
+          <span class="work-cover"></span>
+          <span class="work-top"><span class="wtag">${esc(w.tag)}</span><span class="wzoom" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg></span></span>
+        </span>
+        <span class="work-info"><span class="wtxt"><span class="wt">${esc(w.titulo)}</span><span class="wseg">${esc(w.cliente)}</span></span>${metric}</span>
+      </button>`;
+  }).join('\n');
+}
+
+// Contadores dos filtros — calculados da lista, para não dessincronizarem.
+function portfolioFilters() {
+  const n = cat => works.filter(w => w.cat === cat).length;
+  const chips = [
+    ['all', 'Todos', works.length],
+    ['social', 'Social Media', n('social')],
+    ['campanha', 'Campanhas', n('campanha')],
+    ['conteudo', 'Conteúdo &amp; Design', n('conteudo')],
+  ];
+  return chips.map(([f, label, count]) =>
+    `      <button class="pf-chip" type="button" data-filter="${f}" aria-pressed="${f === 'all'}">${label} <span class="c">${count}</span></button>`
+  ).join('\n');
+}
+
+// portifolio.html é escrito à mão (CSS e textos próprios); o build só reescreve
+// os blocos entre os marcadores, para a galeria não divergir do deck da home.
+function injectPortfolio() {
+  const file = 'portifolio.html';
+  if (!existsSync(file)) { console.warn(`AVISO: ${file} não encontrado — galeria não atualizada.`); return false; }
+  let html = readFileSync(file, 'utf8');
+  const NL = html.includes('\r\n') ? '\r\n' : '\n'; // o arquivo está em CRLF; não misturar
+  const blocks = [['PF:FILTROS', portfolioFilters()], ['PF:GALERIA', portfolioGrid()]];
+  for (const [tag, content] of blocks) {
+    const re = new RegExp(`([ \\t]*<!-- ${tag}:INICIO -->\\r?\\n)[\\s\\S]*?([ \\t]*<!-- ${tag}:FIM -->)`);
+    if (!re.test(html)) { console.warn(`AVISO: marcadores ${tag} não encontrados em ${file}.`); return false; }
+    const body = content.replace(/\r?\n/g, NL);
+    html = html.replace(re, (_, open, close) => `${open}${body}${NL}${close}`);
+  }
+  writeFileSync(file, html);
+  return true;
 }
 
 /* ---------- <head> com CSP (hash do JSON-LD inline) ---------- */
@@ -75,13 +149,32 @@ function head({ prefix, title, desc, path, jsonLd, ogType = 'website', firebase 
   const FB_SCRIPT = ' https://www.gstatic.com';
   const FB_CONNECT = ' https://firestore.googleapis.com https://firebasestorage.googleapis.com https://firebaseinstallations.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com';
   const FB_IMG = ' https://firebasestorage.googleapis.com https://storage.googleapis.com';
+  // App Check com reCAPTCHA v3: o script vem de google.com/gstatic, o token é
+  // trocado em content-firebaseappcheck e o reCAPTCHA monta um IFRAME INVISÍVEL
+  // em google.com — sem `frame-src` ele cairia no default-src 'self' e o App
+  // Check nunca conseguiria emitir token.
+  const AC_SCRIPT = ' https://www.google.com'; // gstatic já vem de FB_SCRIPT
+  // Além da troca do token, o próprio reCAPTCHA faz fetch para
+  // google.com/recaptcha/api2/clr — sem ele em connect-src o token sai
+  // inválido e o exchange responde 400.
+  const AC_CONNECT = ' https://content-firebaseappcheck.googleapis.com https://www.google.com';
+  const AC_FRAME = ' https://www.google.com https://recaptcha.google.com';
+  // Tag "Meu Site" (BAM-MKT): loader + rrweb (CDN) e endpoints de coleta (config/ingest).
+  const MS_SCRIPT = ' https://bammarketing.web.app https://cdn.jsdelivr.net';
+  const MS_CONNECT = ' https://southamerica-east1-projeto3-lr5vjl.cloudfunctions.net';
+  // GA4 (gtag.js). Vai em TODAS as páginas, mas só dispara depois do aceite no
+  // banner de consentimento — ver js/consent.js.
+  const GA_SCRIPT = ' https://www.googletagmanager.com';
+  const GA_CONNECT = ' https://www.google-analytics.com https://analytics.google.com https://stats.g.doubleclick.net https://www.googletagmanager.com';
+  const GA_IMG = ' https://www.google-analytics.com https://www.googletagmanager.com';
   const csp = [
     "default-src 'self'",
-    "img-src 'self' data:" + (firebase ? FB_IMG : ''),
+    "img-src 'self' data:" + (firebase ? FB_IMG : '') + GA_IMG,
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' https://fonts.gstatic.com",
-    `script-src 'self' ${ldHash}` + (firebase ? FB_SCRIPT : ''),
-    "connect-src 'self'" + (firebase ? FB_CONNECT : ''),
+    `script-src 'self' ${ldHash}` + (firebase ? FB_SCRIPT + AC_SCRIPT : '') + MS_SCRIPT + GA_SCRIPT,
+    "connect-src 'self'" + (firebase ? FB_CONNECT + AC_CONNECT : '') + MS_CONNECT + GA_CONNECT,
+    "frame-src 'self'" + (firebase ? AC_FRAME : ''),
     "form-action 'self' https://api.whatsapp.com",
     "frame-ancestors 'none'",
     "base-uri 'self'",
@@ -109,27 +202,28 @@ function head({ prefix, title, desc, path, jsonLd, ogType = 'website', firebase 
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Oswald:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="${prefix}css/styles.css">
+<script async src="https://bammarketing.web.app/bam-replay-loader.js" data-site-key="sk_-2AaWDaECuD1k7XG4QjzBISaQZA2lJcP"></script>
 <script type="application/ld+json">${ld}</script>`;
 }
 
 /* ---------- Header (topbar + menu) ---------- */
 const NAV = [
-  ['inicio', 'Início', 'index.html'],
-  ['sobre', 'Sobre', 'sobre.html'],
-  ['servicos', 'Serviços', 'index.html#servicos'],
-  ['portfolio', 'Portfólio', 'portifolio.html'],
-  ['blog', 'Blog', 'blog/index.html'],
-  ['contato', 'Contato', 'contato.html'],
+  ['inicio', 'Início', ''],
+  ['sobre', 'Sobre', 'sobre'],
+  ['servicos', 'Serviços', '#servicos'],
+  ['portfolio', 'Portfólio', 'portifolio'],
+  ['blog', 'Blog', 'blog/'],
+  ['contato', 'Contato', 'contato'],
 ];
 function header(prefix, active, portfolio = true) {
   const items = portfolio ? NAV : NAV.filter(([k]) => k !== 'portfolio');
   const links = items.map(([k, label, href], i) =>
-    `<a href="${prefix}${href}" data-menu${k === active ? ' class="active"' : ''}>${label} <span>${String(i).padStart(2, '0')}</span></a>`
+    `<a href="${prefix + href || './'}" data-menu${k === active ? ' class="active"' : ''}>${label} <span>${String(i).padStart(2, '0')}</span></a>`
   ).join('\n      ');
   return `<header class="topbar" id="topbar">
-  <a href="${prefix}index.html" aria-label="BAM Assessoria — início"><img src="${prefix}assets/svg/logo-wordmark.svg" alt="BAM Assessoria" class="brand-logo" width="120" height="34"></a>
+  <a href="${prefix || './'}" aria-label="BAM Assessoria — início"><img src="${prefix}assets/svg/logo-wordmark.svg" alt="BAM Assessoria" class="brand-logo" width="120" height="34"></a>
   <div class="topbar-right">
-    <a href="${prefix}contato.html" class="store-link${active === 'contato' ? ' active' : ''}" data-hover>Diagnóstico</a>
+    <a href="${prefix}contato" class="store-link${active === 'contato' ? ' active' : ''}" data-hover>Diagnóstico</a>
     <button class="menu-btn" id="menuBtn" data-hover aria-label="Abrir menu" aria-expanded="false"><span id="menuLabel">Menu</span><span class="bars" aria-hidden="true"><span></span><span></span></span></button>
   </div>
 </header>
@@ -164,9 +258,9 @@ function loader(prefix) {
 }
 
 function footer(prefix, active, portfolio = true) {
-  const items = [['sobre', 'Sobre', 'sobre.html'], ['servicos', 'Serviços', 'index.html#servicos'], ['portfolio', 'Portfólio', 'portifolio.html'], ['blog', 'Blog', 'blog/index.html'], ['contato', 'Contato', 'contato.html']];
+  const items = [['sobre', 'Sobre', 'sobre'], ['servicos', 'Serviços', '#servicos'], ['portfolio', 'Portfólio', 'portifolio'], ['blog', 'Blog', 'blog/'], ['contato', 'Contato', 'contato']];
   const nav = (portfolio ? items : items.filter(([k]) => k !== 'portfolio'))
-    .map(([k, l, h]) => `<a href="${prefix}${h}"${k === active ? ' class="active"' : ''}>${l}</a>`).join('');
+    .map(([k, l, h]) => `<a href="${prefix + h || './'}"${k === active ? ' class="active"' : ''}>${l}</a>`).join('');
   return `<footer class="bigfoot">
   <span class="scene-edge"></span>
   <div class="wrap">
@@ -177,7 +271,7 @@ function footer(prefix, active, portfolio = true) {
       <div class="foot-col"><h4>Contato</h4><a href="tel:${SITE.tel}">${SITE.telDisplay}</a><a href="mailto:${SITE.email}">${SITE.email}</a><p>${SITE.addr}</p></div>
       <div class="foot-col"><h4>Receba insights</h4><form class="news" id="newsForm"><input type="email" name="news" placeholder="seu@email.com" aria-label="Email" required><button type="submit" aria-label="Inscrever">→</button></form><h4 style="margin-top:22px">Social</h4><a href="${SITE.instagram}" target="_blank" rel="noopener noreferrer">Instagram</a><a href="${SITE.linkedin}" target="_blank" rel="noopener noreferrer">LinkedIn</a></div>
     </div>
-    <div class="foot-bot"><span>© 2026 B.A.M. Assessoria em Marketing — Todos os direitos reservados</span><span><a href="${prefix}privacidade.html">Política de Privacidade</a> · SP / BR</span></div>
+    <div class="foot-bot"><span>© 2026 B.A.M. Assessoria em Marketing — Todos os direitos reservados</span><span><a href="${prefix}privacidade">Política de Privacidade</a> · <a href="#" data-cookies>Cookies</a> · SP / BR</span></div>
   </div>
 </footer>`;
 }
@@ -188,7 +282,9 @@ function waFloat() {
 </a>`;
 }
 
-function page({ prefix, bodyClass = '', title, desc, path, active, hasLoader = false, jsonLd, ogType, content, firebase = false, noindex = false, extraScripts = '', portfolio = true }) {
+// `chrome: false` gera a página sem menu, rodapé e botão flutuante do WhatsApp.
+// Serve para landing pages, onde cada link a mais é uma rota de fuga da conversão.
+function page({ prefix, bodyClass = '', title, desc, path, active, hasLoader = false, jsonLd, ogType, content, firebase = false, noindex = false, extraScripts = '', portfolio = true, chrome = true }) {
   return `<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -197,14 +293,15 @@ ${head({ prefix, title, desc, path, jsonLd, ogType, firebase, noindex })}
 <body${bodyClass ? ` class="${bodyClass}"` : ''}>
 <a class="skip-link" href="#main">Pular para o conteúdo</a>
 <div class="progress" id="progress" aria-hidden="true"></div>
-${hasLoader ? loader(prefix) + '\n' : ''}${header(prefix, active, portfolio)}
+${hasLoader ? loader(prefix) + '\n' : ''}${chrome ? header(prefix, active, portfolio) : ''}
 <span id="top"></span>
 <main id="main">
 ${content}
 </main>
-${footer(prefix, active, portfolio)}
-${waFloat()}
+${chrome ? footer(prefix, active, portfolio) : ''}
+${chrome ? waFloat() : ''}
 <script src="${prefix}js/main.js" defer></script>
+<script type="module" src="${prefix}js/consent.js"></script>
 ${extraScripts}</body>
 </html>
 `;
@@ -270,20 +367,11 @@ function buildHome() {
     <div class="wrap deck-head-wrap">
       <span class="idx tlabel r up">02 — Portfolio</span>
       <h2 class="r up d1" style="font-family:var(--disp);font-weight:700;text-transform:uppercase;font-size:clamp(24px,3.6vw,52px);line-height:1.06;margin-top:10px">Cases que <span class="g">falam por si.</span></h2>
-      <a href="${prefix}portifolio.html" class="btn ghost r up d2" data-hover style="margin-top:18px"><span>Ver portfólio completo</span> <span class="ar">→</span></a>
+      <a href="${prefix}portifolio" class="btn ghost r up d2" data-hover style="margin-top:18px"><span>Ver portfólio completo</span> <span class="ar">→</span></a>
     </div>
     <div class="deck-scene">
       <div class="deck-group" id="deckGroup">
-        <div class="deck-card"><img src="${prefix}portifolio/web/kontainers.webp" alt="Kontainers — Logística" loading="lazy" decoding="async"><div class="deck-card-cover"></div><div class="deck-card-info"><div class="deck-card-name">Kontainers</div><div class="deck-card-metric">+60% Ticket médio</div></div></div>
-        <div class="deck-card"><img src="${prefix}portifolio/web/jogo-verao.webp" alt="Hygge Games — Jogo de Verão" loading="lazy" decoding="async"><div class="deck-card-cover"></div><div class="deck-card-info"><div class="deck-card-name">Hygge Games</div><div class="deck-card-metric">+200% Engajamento</div></div></div>
-        <div class="deck-card"><img src="${prefix}portifolio/web/experiencia-do-cliente.webp" alt="FreePort — Experiência do Cliente" loading="lazy" decoding="async"><div class="deck-card-cover"></div><div class="deck-card-info"><div class="deck-card-name">FreePort</div><div class="deck-card-metric">Varejo &amp; alimentação</div></div></div>
-        <div class="deck-card"><img src="${prefix}portifolio/web/o-futuro-comeca.webp" alt="Parque da Cantareira — O Futuro Começa" loading="lazy" decoding="async"><div class="deck-card-cover"></div><div class="deck-card-info"><div class="deck-card-name">Pq. da Cantareira</div><div class="deck-card-metric">+40% Leads</div></div></div>
-        <div class="deck-card"><img src="${prefix}portifolio/web/graos-que-geram-renda.webp" alt="Granitos Moredo — Grãos que Geram Renda" loading="lazy" decoding="async"><div class="deck-card-cover"></div><div class="deck-card-info"><div class="deck-card-name">Granitos Moredo</div><div class="deck-card-metric">+20% Novos clientes</div></div></div>
-        <div class="deck-card"><img src="${prefix}portifolio/web/escopo-claro.webp" alt="Prompt Serviços — Escopo Claro" loading="lazy" decoding="async"><div class="deck-card-cover"></div><div class="deck-card-info"><div class="deck-card-name">Prompt Serviços</div><div class="deck-card-metric">+80% Orçamentos</div></div></div>
-        <div class="deck-card"><img src="${prefix}portifolio/web/coca-cola-segunda-guerra.webp" alt="Coca-Cola na Segunda Guerra — Conteúdo editorial" loading="lazy" decoding="async"><div class="deck-card-cover"></div><div class="deck-card-info"><div class="deck-card-name">Coca-Cola</div><div class="deck-card-metric">Conteúdo editorial</div></div></div>
-        <div class="deck-card"><img src="${prefix}portifolio/web/cada-homenagem.webp" alt="Cada Homenagem — Campanha sazonal" loading="lazy" decoding="async"><div class="deck-card-cover"></div><div class="deck-card-info"><div class="deck-card-name">Cada Homenagem</div><div class="deck-card-metric">Campanha sazonal</div></div></div>
-        <div class="deck-card"><img src="${prefix}portifolio/web/variedade-e-frescor.webp" alt="Variedade e Frescor — Varejo" loading="lazy" decoding="async"><div class="deck-card-cover"></div><div class="deck-card-info"><div class="deck-card-name">Variedade &amp; Frescor</div><div class="deck-card-metric">Varejo &amp; alimentação</div></div></div>
-        <div class="deck-card"><img src="${prefix}portifolio/web/espaco-acolhimento-paz.webp" alt="Espaço de Acolhimento e Paz — Branding" loading="lazy" decoding="async"><div class="deck-card-cover"></div><div class="deck-card-info"><div class="deck-card-name">Acolhimento &amp; Paz</div><div class="deck-card-metric">Branding</div></div></div>
+${deckCards(prefix)}
       </div>
     </div>
   </div>
@@ -351,12 +439,12 @@ function buildHome() {
   <div class="wrap">
     <div class="shead"><span class="idx r up">03.1 — Capacidades</span><h2 class="r up">Não fazemos posts.<br>Desenhamos <span class="g">planos de negócio.</span></h2><p class="sub r up d1">Passe o mouse para ver o que cada frente entrega.</p></div>
     <div class="caps">
-      <a class="cap r up d1" href="${prefix}servicos/trafego-pago.html" data-hover><span class="cnum">S—01</span><div><h3>Tráfego Pago</h3><div class="out">Google, Meta, TikTok e LinkedIn Ads. Campanhas que reduzem o custo por venda e maximizam o retorno.</div></div><span class="cdef">Ads / Performance</span></a>
-      <a class="cap r up d2" href="${prefix}servicos/landing-pages.html" data-hover><span class="cnum">S—02</span><div><h3>Landing Pages</h3><div class="out">Páginas desenhadas para converter. Design persuasivo + copy de vendas que geram leads qualificados.</div></div><span class="cdef">Conversão</span></a>
-      <a class="cap r up d3" href="${prefix}servicos/seo.html" data-hover><span class="cnum">S—03</span><div><h3>SEO</h3><div class="out">Topo do Google de forma orgânica. Autoridade e um fluxo de clientes que não depende só de anúncios.</div></div><span class="cdef">Orgânico</span></a>
-      <a class="cap r up d1" href="${prefix}servicos/design-identidade.html" data-hover><span class="cnum">S—04</span><div><h3>Design &amp; Identidade</h3><div class="out">Sua marca precisa transmitir confiança antes de vender. Identidade e peças que valorizam o produto.</div></div><span class="cdef">Branding</span></a>
-      <a class="cap r up d2" href="${prefix}servicos/redes-sociais.html" data-hover><span class="cnum">S—05</span><div><h3>Redes Sociais</h3><div class="out">Muito além de likes: relacionamento, autoridade e uma comunidade que compra de você de novo.</div></div><span class="cdef">Social</span></a>
-      <a class="cap r up d3" href="${prefix}servicos/campanhas-sob-medida.html" data-hover><span class="cnum">S—06</span><div><h3>Campanhas Sob Medida</h3><div class="out">Lançamentos, datas sazonais e ações de branding. Projetos para o momento específico do negócio.</div></div><span class="cdef">Projetos</span></a>
+      <a class="cap r up d1" href="${prefix}servicos/trafego-pago" data-hover><span class="cnum">S—01</span><div><h3>Tráfego Pago</h3><div class="out">Google, Meta, TikTok e LinkedIn Ads. Campanhas que reduzem o custo por venda e maximizam o retorno.</div></div><span class="cdef">Ads / Performance</span></a>
+      <a class="cap r up d2" href="${prefix}servicos/landing-pages" data-hover><span class="cnum">S—02</span><div><h3>Landing Pages</h3><div class="out">Páginas desenhadas para converter. Design persuasivo + copy de vendas que geram leads qualificados.</div></div><span class="cdef">Conversão</span></a>
+      <a class="cap r up d3" href="${prefix}servicos/seo" data-hover><span class="cnum">S—03</span><div><h3>SEO</h3><div class="out">Topo do Google de forma orgânica. Autoridade e um fluxo de clientes que não depende só de anúncios.</div></div><span class="cdef">Orgânico</span></a>
+      <a class="cap r up d1" href="${prefix}servicos/design-identidade" data-hover><span class="cnum">S—04</span><div><h3>Design &amp; Identidade</h3><div class="out">Sua marca precisa transmitir confiança antes de vender. Identidade e peças que valorizam o produto.</div></div><span class="cdef">Branding</span></a>
+      <a class="cap r up d2" href="${prefix}servicos/redes-sociais" data-hover><span class="cnum">S—05</span><div><h3>Redes Sociais</h3><div class="out">Muito além de likes: relacionamento, autoridade e uma comunidade que compra de você de novo.</div></div><span class="cdef">Social</span></a>
+      <a class="cap r up d3" href="${prefix}servicos/campanhas-sob-medida" data-hover><span class="cnum">S—06</span><div><h3>Campanhas Sob Medida</h3><div class="out">Lançamentos, datas sazonais e ações de branding. Projetos para o momento específico do negócio.</div></div><span class="cdef">Projetos</span></a>
     </div>
   </div>
 </section>
@@ -424,65 +512,28 @@ ${clientsWall(prefix)}
           <span class="bw-addr-txt">blog.bamassessoria.com</span>
           <i class="bw-live" aria-hidden="true"></i>
         </span>
-        <a class="bw-tabgo" href="${prefix}blog/index.html">Ver tudo →</a>
+        <a class="bw-tabgo" href="${prefix}blog/">Ver tudo →</a>
       </div>
 
       <!-- conteúdo da janela -->
       <div class="blogwin-body">
         <div class="cgrid" aria-hidden="true"></div>
 
-        <!-- DESTAQUE = post mais novo -->
-        <a class="bw-feature" href="${prefix}blog/instagram-seo-respondemos-as-perguntas-mais-frequentes-e-montamos-um-checklist-final.html" data-hover>
-          <span class="bw-cover">
-            <img src="${prefix}assets/img/blog/instagram-seo-respondemos-as-perguntas-mais-frequentes-e-montamos-um-checklist-final.webp" alt="Instagram + SEO: checklist final" loading="lazy" decoding="async">
-            <span class="bw-badge">Destaque</span>
-          </span>
-          <span class="bw-fbody">
-            <span class="bw-meta"><span class="pcat">Blog</span><span class="date">26 Ago 2025</span></span>
-            <h3>Instagram + SEO: Perguntas Frequentes e Checklist Final</h3>
-            <p>Encerrando a série sobre indexação do Instagram no Google: as dúvidas mais comuns e um checklist prático para ser encontrado pelos buscadores.</p>
-            <span class="bw-go">Ler artigo <span class="ar">→</span></span>
-          </span>
-        </a>
+        <!-- DESTAQUE = post mais novo (posts[0]) -->
+        ${homeFeature(prefix, posts[0])}
 
-        <!-- ÚLTIMAS = próximos posts mais recentes -->
+        <!-- ÚLTIMAS = os quatro seguintes -->
         <div class="bw-list">
           <span class="bw-list-label">Últimas no blog</span>
 
-          <a class="bw-row" href="${prefix}blog/seus-reels-no-google-o-guia-completo-para-criar-conteudo-que-o-algoritmo-ama-e-indexa.html" data-hover>
-            <span class="bw-no">02</span>
-            <span class="bw-rthumb"><img src="${prefix}assets/img/blog/seus-reels-no-google-o-guia-completo-para-criar-conteudo-que-o-algoritmo-ama-e-indexa.webp" alt="" loading="lazy" decoding="async"></span>
-            <span class="bw-rtext"><span class="date">19 Ago 2025</span><h4>Seus Reels no Google: o guia completo do algoritmo</h4></span>
-            <span class="bw-chev" aria-hidden="true">›</span>
-          </a>
-
-          <a class="bw-row" href="${prefix}blog/otimizacao-de-instagram-para-google-5-estrategias-de-seo-alem-das-hashtags.html" data-hover>
-            <span class="bw-no">03</span>
-            <span class="bw-rthumb"><img src="${prefix}assets/img/blog/otimizacao-de-instagram-para-google-5-estrategias-de-seo-alem-das-hashtags.webp" alt="" loading="lazy" decoding="async"></span>
-            <span class="bw-rtext"><span class="date">12 Ago 2025</span><h4>Instagram para Google: 5 estratégias de SEO além das hashtags</h4></span>
-            <span class="bw-chev" aria-hidden="true">›</span>
-          </a>
-
-          <a class="bw-row" href="${prefix}blog/a-indexacao-do-instagram-pelo-google-uma-nova-fronteira-para-a-visibilidade-online.html" data-hover>
-            <span class="bw-no">04</span>
-            <span class="bw-rthumb"><img src="${prefix}assets/img/blog/a-indexacao-do-instagram-pelo-google-uma-nova-fronteira-para-a-visibilidade-online.webp" alt="" loading="lazy" decoding="async"></span>
-            <span class="bw-rtext"><span class="date">05 Ago 2025</span><h4>A indexação do Instagram pelo Google: nova fronteira</h4></span>
-            <span class="bw-chev" aria-hidden="true">›</span>
-          </a>
-
-          <a class="bw-row" href="${prefix}blog/marketing-de-afiliados-o-que-e-e-como-implementar.html" data-hover>
-            <span class="bw-no">05</span>
-            <span class="bw-rthumb"><img src="${prefix}assets/img/blog/marketing-de-afiliados-o-que-e-e-como-implementar.webp" alt="" loading="lazy" decoding="async"></span>
-            <span class="bw-rtext"><span class="date">24 Jun 2025</span><h4>Marketing de Afiliados: o que é e como implementar</h4></span>
-            <span class="bw-chev" aria-hidden="true">›</span>
-          </a>
+          ${posts.slice(1, 5).map((p, i) => homeRow(prefix, p, i + 2)).join('\n\n          ')}
         </div>
       </div>
 
       <!-- rodapé da janela -->
       <div class="blogwin-foot">
         <span class="bw-crumb">~/blog · novos artigos toda semana</span>
-        <a class="btn" href="${prefix}blog/index.html" data-hover><span>Ler o blog</span> <span class="ar">→</span></a>
+        <a class="btn" href="${prefix}blog/" data-hover><span>Ler o blog</span> <span class="ar">→</span></a>
       </div>
     </div>
   </div>
@@ -508,7 +559,7 @@ function buildSobre() {
   <div class="hero-grid" data-par="0.1"></div>
   <div class="hero-glow"></div>
   <div class="wrap">
-    <nav class="breadcrumb" aria-label="Você está em"><a href="index.html">Início</a><span class="sep">/</span><span>Sobre</span></nav>
+    <nav class="breadcrumb" aria-label="Você está em"><a href="./">Início</a><span class="sep">/</span><span>Sobre</span></nav>
     <h1 class="r up in">Juntos vamos<br>mais <span class="g">longe.</span></h1>
     <p class="lead r up in d1">A BAM nasceu em 2022, da insatisfação com o óbvio. Marketing tratado como investimento, com transparência total — e estratégia comprovada dentro e fora da tela.</p>
   </div>
@@ -559,7 +610,7 @@ function buildSobre() {
     <div class="prose r up d1">
       <p>Temos como grande objetivo a <strong>democratização do acesso ao marketing de qualidade</strong> para pequenos negócios. Alcançamos isso com uma estratégia de baixo preço de mercado e alto valor agregado, entregando uma relação custo/benefício superior à dos principais concorrentes.</p>
       <p>Disponibilizamos também, de forma gratuita, conteúdos educativos, artigos e notícias do setor — no portal do nosso site e nas redes sociais — para o desenvolvimento profissional do nosso público.</p>
-      <div class="fcta" style="margin-top:30px"><a href="blog/index.html" class="btn ghost" data-hover><span>Ver o blog</span> <span class="ar">→</span></a></div>
+      <div class="fcta" style="margin-top:30px"><a href="blog/" class="btn ghost" data-hover><span>Ver o blog</span> <span class="ar">→</span></a></div>
     </div>
   </div>
 </section>
@@ -575,13 +626,13 @@ function buildSobre() {
       <div class="founder r up d2"><span class="role">CMO</span><h3>Lucca Almeida</h3><p>Graduado em Publicidade (FEBASP) · Pós em Marketing (ESPM) · Pós em Marketing Digital (ESPM)</p></div>
       <div class="founder r up d3"><span class="role">CTO</span><h3>Natan Michneves</h3><p>Graduado em Marketing (USP) · MBA em Gestão de Projetos e TI (USP)</p></div>
     </div>
-    <div class="fcta" style="margin-top:48px"><a href="contato.html" class="btn" data-hover><span>Falar com a BAM</span> <span class="ar">→</span></a></div>
+    <div class="fcta" style="margin-top:48px"><a href="contato" class="btn" data-hover><span>Falar com a BAM</span> <span class="ar">→</span></a></div>
   </div>
 </section>`;
   return page({
     prefix, title: 'Sobre a BAM | Assessoria de Marketing de Performance',
     desc: 'Conheça a BAM: fundada em 2022 para democratizar o marketing de ponta. Missão, visão, valores e o time por trás da inteligência de crescimento.',
-    path: '/sobre.html', active: 'sobre', content,
+    path: '/sobre', active: 'sobre', content,
   });
 }
 
@@ -590,7 +641,7 @@ function buildContato() {
   const wa = `https://api.whatsapp.com/send/?phone=${SITE.whats}&text=${encodeURIComponent('Olá, quero falar com a BAM')}`;
   const jsonLd = JSON.stringify({
     '@context': 'https://schema.org', '@type': 'ContactPage',
-    name: 'Contato — ' + SITE.name, url: SITE.url + '/contato.html',
+    name: 'Contato — ' + SITE.name, url: SITE.url + '/contato',
     mainEntity: {
       '@type': 'Organization', name: SITE.name, url: SITE.url + '/',
       email: SITE.email, telephone: SITE.tel,
@@ -603,7 +654,7 @@ function buildContato() {
   <div class="hero-grid" data-par="0.1"></div>
   <div class="hero-glow"></div>
   <div class="wrap">
-    <nav class="breadcrumb" aria-label="Você está em"><a href="index.html">Início</a><span class="sep">/</span><span>Contato</span></nav>
+    <nav class="breadcrumb" aria-label="Você está em"><a href="./">Início</a><span class="sep">/</span><span>Contato</span></nav>
     <h1 class="r up in">Vamos crescer<br><span class="g">juntos?</span></h1>
     <p class="lead r up in d1">Conte sobre o momento do seu negócio e receba um diagnóstico estratégico gratuito. Escolha o canal que preferir — respondemos rápido, com foco em resultado e retorno sobre investimento.</p>
   </div>
@@ -665,7 +716,7 @@ function buildContato() {
   return page({
     prefix, title: 'Contato | ' + SITE.name,
     desc: 'Fale com a BAM Assessoria: WhatsApp, e-mail, telefone e formulário para um diagnóstico estratégico gratuito do seu negócio. São Paulo / BR.',
-    path: '/contato.html', active: 'contato', jsonLd, content,
+    path: '/contato', active: 'contato', jsonLd, content,
   });
 }
 
@@ -674,7 +725,7 @@ function buildPrivacidade() {
   const content = `<header class="page-head">
   <div class="hero-grid"></div>
   <div class="wrap">
-    <nav class="breadcrumb" aria-label="Você está em"><a href="index.html">Início</a><span class="sep">/</span><span>Política de Privacidade</span></nav>
+    <nav class="breadcrumb" aria-label="Você está em"><a href="./">Início</a><span class="sep">/</span><span>Política de Privacidade</span></nav>
     <h1>Política de <span class="g">Privacidade</span></h1>
     <p class="lead">Como a BAM Assessoria coleta, usa e protege os seus dados pessoais, em conformidade com a Lei Geral de Proteção de Dados (LGPD — Lei nº 13.709/2018).</p>
   </div>
@@ -683,7 +734,7 @@ function buildPrivacidade() {
 <section class="section">
   <div class="wrap">
     <div class="prose center">
-      <p><strong>Última atualização:</strong> junho de 2026.</p>
+      <p><strong>Última atualização:</strong> agosto de 2026.</p>
       <p>A sua privacidade é importante para a <strong>BAM Assessoria em Marketing</strong> ("BAM", "nós"). Esta política explica quais dados pessoais tratamos, com qual finalidade e quais são os seus direitos. Ao utilizar este site e nossos canais de contato, você concorda com as práticas aqui descritas.</p>
 
       <h2>1. Quem é o controlador</h2>
@@ -692,7 +743,9 @@ function buildPrivacidade() {
       <h2>2. Quais dados coletamos</h2>
       <ul>
         <li><strong>Dados que você nos fornece:</strong> nome, e-mail, telefone, empresa/segmento e a mensagem enviada pelo formulário de contato ou pela newsletter. Esses dados são enviados diretamente ao nosso WhatsApp comercial quando você submete o formulário.</li>
-        <li><strong>Dados de navegação:</strong> este site é estático e <strong>não utiliza cookies de rastreamento próprios</strong>. Recursos externos (como as fontes do Google Fonts) podem registrar seu endereço IP ao carregar os arquivos, conforme as políticas do respectivo provedor.</li>
+        <li><strong>Dados de materiais gratuitos:</strong> ao baixar um e-book ou guia em nossas páginas de material rico, registramos nome, e-mail, telefone, empresa (opcional), a origem do acesso e o material solicitado. Esse registro só acontece mediante o seu consentimento explícito, marcado no próprio formulário, e fica armazenado no Cloud Firestore (Google), acessível apenas à equipe autorizada da BAM.</li>
+        <li><strong>Dados de navegação:</strong> utilizamos o <strong>Google Analytics 4</strong> para entender de forma agregada quais conteúdos são acessados e como o site é utilizado. Esses cookies <strong>só são gravados após o seu aceite</strong> no aviso exibido na primeira visita — se você recusar, nenhum cookie de medição é criado. Sua escolha pode ser alterada a qualquer momento pelo link <strong>&ldquo;Cookies&rdquo;</strong> no rodapé. Coletamos o IP de forma anonimizada e não utilizamos os dados para publicidade ou remarketing.</li>
+        <li><strong>Recursos de terceiros:</strong> serviços externos carregados pelo site (fontes do Google Fonts, o serviço de proteção reCAPTCHA do Google, que protege nossos formulários contra envios automatizados, e nossa ferramenta de análise de sessão) podem registrar seu endereço IP ao carregar os arquivos, conforme as políticas do respectivo provedor.</li>
       </ul>
 
       <h2>3. Para que usamos os dados</h2>
@@ -706,19 +759,27 @@ function buildPrivacidade() {
       <h2>4. Base legal</h2>
       <p>Tratamos seus dados com base no seu <strong>consentimento</strong> e na execução de <strong>procedimentos preliminares a um contrato</strong> a seu pedido, nos termos do art. 7º da LGPD.</p>
 
-      <h2>5. Compartilhamento</h2>
-      <p>Não vendemos seus dados. Podemos compartilhá-los com operadores que nos apoiam na prestação do serviço (por exemplo, a plataforma de mensagens WhatsApp/Meta), sempre limitados à finalidade informada. Esses terceiros possuem políticas de privacidade próprias.</p>
+      <h2>5. Cookies e sua escolha</h2>
+      <p>Cookies são pequenos arquivos gravados no seu navegador. Usamos apenas duas categorias:</p>
+      <ul>
+        <li><strong>Essenciais:</strong> guardam a sua própria decisão sobre cookies, para que o aviso não reapareça a cada visita. Não identificam você e não podem ser desativados, já que sem eles a escolha não seria respeitada.</li>
+        <li><strong>De medição (Google Analytics 4):</strong> mostram, de forma agregada, quantas pessoas acessam cada página e por quais caminhos chegam. <strong>Só são gravados se você aceitar.</strong> Enquanto não houver aceite, o Google Analytics permanece desativado por meio do Consent Mode e nenhum identificador é criado.</li>
+      </ul>
+      <p>Você pode aceitar ou recusar no aviso da primeira visita e <strong>rever a decisão quando quiser</strong> pelo link <strong>&ldquo;Cookies&rdquo;</strong> no rodapé de qualquer página. Recusar não limita nenhuma funcionalidade do site.</p>
 
-      <h2>6. Seus direitos</h2>
+      <h2>6. Compartilhamento</h2>
+      <p>Não vendemos seus dados. Podemos compartilhá-los com operadores que nos apoiam na prestação do serviço (por exemplo, a plataforma de mensagens WhatsApp/Meta, e o Google, como provedor do Firebase e do Google Analytics), sempre limitados à finalidade informada. Esses terceiros possuem políticas de privacidade próprias.</p>
+
+      <h2>7. Seus direitos</h2>
       <p>Conforme a LGPD, você pode a qualquer momento solicitar: confirmação da existência de tratamento; acesso aos dados; correção de dados incompletos ou desatualizados; anonimização ou eliminação; portabilidade; e revogação do consentimento. Para exercer seus direitos, escreva para <a href="mailto:${SITE.email}">${SITE.email}</a>.</p>
 
-      <h2>7. Retenção e segurança</h2>
+      <h2>8. Retenção e segurança</h2>
       <p>Mantemos os dados apenas pelo tempo necessário às finalidades descritas ou conforme exigido por lei. Adotamos medidas técnicas e organizacionais razoáveis para proteger seus dados contra acesso não autorizado, perda ou alteração.</p>
 
-      <h2>8. Alterações desta política</h2>
+      <h2>9. Alterações desta política</h2>
       <p>Podemos atualizar esta política periodicamente. A versão vigente estará sempre disponível nesta página, com a data da última atualização.</p>
 
-      <h2>9. Contato</h2>
+      <h2>10. Contato</h2>
       <p>Dúvidas sobre esta política ou sobre o tratamento dos seus dados? Fale com a gente: <a href="mailto:${SITE.email}">${SITE.email}</a> · <a href="tel:${SITE.tel}">${SITE.telDisplay}</a>.</p>
     </div>
   </div>
@@ -726,8 +787,44 @@ function buildPrivacidade() {
   return page({
     prefix, title: 'Política de Privacidade | BAM Assessoria',
     desc: 'Política de Privacidade da BAM Assessoria em Marketing, em conformidade com a LGPD: quais dados tratamos, finalidade e seus direitos.',
-    path: '/privacidade.html', active: null, content,
+    path: '/privacidade', active: null, content,
   });
+}
+
+/* ---------- Janela do blog na home (#blog-destaque) ----------
+   Antes esses cards eram HTML fixo: slug, título, data e imagem escritos na
+   mão. Resultado, todo post novo exigia editar este arquivo — e o "destaque"
+   ficou parado em agosto de 2025. Agora sai de `posts`, que já vem ordenado
+   por data (linha 46), então o post mais recente assume o destaque sozinho. */
+function homeThumb(prefix, p) {
+  return p.cover
+    ? `<img src="${prefix}assets/img/blog/${p.cover}" alt="" loading="lazy" decoding="async">`
+    : `<img src="${ICON(prefix)}" alt="" aria-hidden="true">`;
+}
+
+function homeFeature(prefix, p) {
+  if (!p) return '';
+  return `<a class="bw-feature" href="${prefix}blog/${p.slug}" data-hover>
+          <span class="bw-cover">
+            ${p.cover ? `<img src="${prefix}assets/img/blog/${p.cover}" alt="${escAttr(p.title)}" loading="lazy" decoding="async">` : ''}
+            <span class="bw-badge">Destaque</span>
+          </span>
+          <span class="bw-fbody">
+            <span class="bw-meta"><span class="pcat">${esc(p.category || 'Blog')}</span><span class="date">${fmtDate(p.date)}</span></span>
+            <h3>${esc(p.title)}</h3>
+            <p>${esc(p.excerpt || '')}</p>
+            <span class="bw-go">Ler artigo <span class="ar">→</span></span>
+          </span>
+        </a>`;
+}
+
+function homeRow(prefix, p, n) {
+  return `<a class="bw-row" href="${prefix}blog/${p.slug}" data-hover>
+            <span class="bw-no">${String(n).padStart(2, '0')}</span>
+            <span class="bw-rthumb">${homeThumb(prefix, p)}</span>
+            <span class="bw-rtext"><span class="date">${fmtDate(p.date)}</span><h4>${esc(p.title)}</h4></span>
+            <span class="bw-chev" aria-hidden="true">›</span>
+          </a>`;
 }
 
 function postCard(prefix, p) {
@@ -736,7 +833,7 @@ function postCard(prefix, p) {
     : `<div class="thumb brand"><img src="${ICON(prefix)}" alt="" aria-hidden="true"></div>`;
   const cat = p.category ? `<span class="pcat">${esc(p.category)}</span>` : '';
   const search = (p.title + ' ' + (p.category || '') + ' ' + (p.excerpt || '')).toLowerCase();
-  return `<a class="pcard" href="${prefix}blog/${p.slug}.html" data-post="${escAttr(search)}" data-hover>
+  return `<a class="pcard" href="${prefix}blog/${p.slug}" data-post="${escAttr(search)}" data-hover>
   ${thumb}
   <div class="pbody">
     <div class="pmeta">${cat}<span class="date">${fmtDate(p.date)}</span></div>
@@ -754,7 +851,7 @@ function buildBlogIndex() {
   <div class="hero-grid" data-par="0.1"></div>
   <div class="hero-glow"></div>
   <div class="wrap">
-    <nav class="breadcrumb" aria-label="Você está em"><a href="${prefix}index.html">Início</a><span class="sep">/</span><span>Blog</span></nav>
+    <nav class="breadcrumb" aria-label="Você está em"><a href="${prefix || './'}">Início</a><span class="sep">/</span><span>Blog</span></nav>
     <h1 class="r up in">Insights de <span class="g">marketing.</span></h1>
     <p class="lead r up in d1">Conteúdo educativo sobre performance, tráfego, SEO, branding e estratégia — de graça, para o crescimento do seu negócio.</p>
   </div>
@@ -778,7 +875,7 @@ function buildBlogIndex() {
   return page({
     prefix, title: 'Blog | BAM Assessoria em Marketing',
     desc: 'Artigos e insights de marketing de performance, tráfego pago, SEO, branding e estratégia pela BAM Assessoria.',
-    path: '/blog/index.html', active: 'blog', content, firebase: true,
+    path: '/blog/', active: 'blog', content, firebase: true,
     extraScripts: `<script type="module" src="${prefix}js/blog-feed.js"></script>\n`,
   });
 }
@@ -794,14 +891,14 @@ function buildPost(p, prev, next) {
     headline: p.title, datePublished: p.date || undefined, inLanguage: 'pt-BR',
     author: { '@type': 'Organization', name: SITE.name },
     publisher: { '@type': 'Organization', name: SITE.name },
-    mainEntityOfPage: SITE.url + '/blog/' + p.slug + '.html',
+    mainEntityOfPage: SITE.url + '/blog/' + p.slug,
     description: p.excerpt || undefined,
   });
   const content = `<header class="page-head">
   <div class="hero-grid"></div>
   <div class="hero-glow"></div>
   <div class="wrap">
-    <nav class="breadcrumb" aria-label="Você está em"><a href="${prefix}index.html">Início</a><span class="sep">/</span><a href="${prefix}blog/index.html">Blog</a><span class="sep">/</span><span>Artigo</span></nav>
+    <nav class="breadcrumb" aria-label="Você está em"><a href="${prefix || './'}">Início</a><span class="sep">/</span><a href="${prefix}blog/">Blog</a><span class="sep">/</span><span>Artigo</span></nav>
     <div class="article-head">
       <div class="pmeta">${cat}<span class="dim">${fmtDate(p.date)} · ${readingTime(p.bodyHtml)} min de leitura</span></div>
       <h1>${esc(p.title)}</h1>
@@ -818,23 +915,23 @@ ${p.bodyHtml}
       </div>
     </div>
     <div class="article-foot">
-      <a class="back" href="${prefix}blog/index.html"><span aria-hidden="true">←</span> Voltar ao blog</a>
+      <a class="back" href="${prefix}blog/"><span aria-hidden="true">←</span> Voltar ao blog</a>
       <div style="display:flex;gap:18px">
-        ${prev ? `<a class="back" href="${prefix}blog/${prev.slug}.html"><span aria-hidden="true">←</span> Anterior</a>` : ''}
-        ${next ? `<a class="back" href="${prefix}blog/${next.slug}.html">Próximo <span aria-hidden="true">→</span></a>` : ''}
+        ${prev ? `<a class="back" href="${prefix}blog/${prev.slug}"><span aria-hidden="true">←</span> Anterior</a>` : ''}
+        ${next ? `<a class="back" href="${prefix}blog/${next.slug}">Próximo <span aria-hidden="true">→</span></a>` : ''}
       </div>
     </div>
     <div class="article-cta article">
       <h3>Quer resultados como esses no seu <span class="g">negócio?</span></h3>
       <p>Receba um diagnóstico estratégico gratuito e descubra como tratar o seu marketing como investimento.</p>
-      <a href="${prefix}contato.html" class="btn" data-hover><span>Falar com a BAM</span> <span class="ar">→</span></a>
+      <a href="${prefix}contato" class="btn" data-hover><span>Falar com a BAM</span> <span class="ar">→</span></a>
     </div>
   </div>
 </article>`;
   return page({
     prefix, title: p.title + ' | Blog BAM Assessoria',
     desc: p.excerpt || ('Artigo do blog da BAM Assessoria: ' + p.title),
-    path: '/blog/' + p.slug + '.html', active: 'blog', ogType: 'article', jsonLd, content, portfolio: false,
+    path: '/blog/' + p.slug, active: 'blog', ogType: 'article', jsonLd, content, portfolio: false,
   });
 }
 
@@ -847,7 +944,7 @@ function buildPostViewer() {
   <div class="hero-grid"></div>
   <div class="hero-glow"></div>
   <div class="wrap">
-    <nav class="breadcrumb" aria-label="Você está em"><a href="${prefix}index.html">Início</a><span class="sep">/</span><a href="${prefix}blog/index.html">Blog</a><span class="sep">/</span><span>Artigo</span></nav>
+    <nav class="breadcrumb" aria-label="Você está em"><a href="${prefix || './'}">Início</a><span class="sep">/</span><a href="${prefix}blog/">Blog</a><span class="sep">/</span><span>Artigo</span></nav>
     <div class="article-head">
       <div class="pmeta" id="postMeta"></div>
       <h1 id="postTitle">Carregando artigo…</h1>
@@ -862,22 +959,212 @@ function buildPostViewer() {
       <div class="prose" id="postBody"><p style="color:var(--gray)">Carregando conteúdo…</p></div>
     </div>
     <div class="article-foot">
-      <a class="back" href="${prefix}blog/index.html"><span aria-hidden="true">←</span> Voltar ao blog</a>
+      <a class="back" href="${prefix}blog/"><span aria-hidden="true">←</span> Voltar ao blog</a>
     </div>
     <div class="article-cta article">
       <h3>Quer resultados como esses no seu <span class="g">negócio?</span></h3>
       <p>Receba um diagnóstico estratégico gratuito e descubra como tratar o seu marketing como investimento.</p>
-      <a href="${prefix}contato.html" class="btn" data-hover><span>Falar com a BAM</span> <span class="ar">→</span></a>
+      <a href="${prefix}contato" class="btn" data-hover><span>Falar com a BAM</span> <span class="ar">→</span></a>
     </div>
   </div>
 </article>`;
   return page({
     prefix, title: 'Artigo | Blog BAM Assessoria',
     desc: 'Artigo do blog da BAM Assessoria em Marketing.',
-    path: '/blog/post.html', active: 'blog', ogType: 'article',
+    path: '/blog/post', active: 'blog', ogType: 'article',
     firebase: true, noindex: true, content, portfolio: false,
     extraScripts: `<script type="module" src="${prefix}js/post-view.js"></script>\n`,
   });
+}
+
+/* ---------- Landing page de material rico (/materiais/<slug>/) ----------
+   Página de conversão: gerada com `chrome:false` (sem menu, rodapé completo
+   nem botão flutuante do WhatsApp) porque cada link a mais é uma rota de
+   fuga do formulário. O post do blog é quem traz tráfego; esta página só
+   converte. Precisa de `firebase:true` — a CSP tem que liberar gstatic e
+   firestore.googleapis.com para o `addDoc` de js/lp-ebook.js funcionar. */
+function buildLpEbook() {
+  const prefix = '../../';
+  const book = J('data/ebook-smarketing.json');
+  if (!book) return null;
+
+  const dir = 'materiais/' + book.slug;
+  const path = '/' + dir + '/';
+  const pdf = prefix + book.pdf;
+  const capa = prefix + 'assets/img/ebooks/smarketing-capa.webp';
+  const wa = `https://api.whatsapp.com/send/?phone=${SITE.whats}&text=${encodeURIComponent('Olá! Baixei o guia Smarketing na Prática e quero falar com a BAM.')}`;
+
+  // Um cartão por capítulo, com a promessa concreta de cada um.
+  const CHAPS = [
+    ['01', 'O abismo entre marketing e comercial', 'Os cinco sintomas de uma operação desalinhada e onde o custo desse atrito aparece — mesmo sem linha no relatório.'],
+    ['02', 'ICP e critérios de qualificação', 'Como escrever a definição de MQL e SQL que as duas áreas assinam embaixo, e quais filtros elevam a qualidade sem matar o volume.'],
+    ['03', 'O SLA interno', 'Modelo de acordo pronto: volume de MQLs, tempo até o primeiro contato, tentativas mínimas e motivos de perda padronizados.'],
+    ['04', 'Integração e feedback loop', 'O CRM como fonte única da verdade, a pauta da reunião semanal e o fluxo de nutrição para quem não fechou agora.'],
+    ['05', 'Abordagem orientada a contexto', 'A matriz de objeções x conteúdo: qual material responde a qual objeção, e em que momento da negociação usar.'],
+    ['06', 'Checklist para esta semana', 'Oito passos aplicáveis sem ferramenta nova e sem reestruturar o time — para sair do diagnóstico e começar.'],
+  ];
+
+  const jsonLd = JSON.stringify({
+    '@context': 'https://schema.org', '@type': 'WebPage',
+    name: book.title + ' — guia gratuito', url: SITE.url + path,
+    description: book.subtitle, inLanguage: 'pt-BR',
+    isPartOf: { '@type': 'WebSite', name: SITE.name, url: SITE.url + '/' },
+    primaryImageOfPage: { '@type': 'ImageObject', url: SITE.url + '/assets/img/ebooks/smarketing-capa.webp' },
+    about: { '@type': 'Thing', name: 'Alinhamento entre marketing e vendas (Smarketing) em operações B2B' },
+    publisher: { '@type': 'Organization', name: SITE.name, url: SITE.url + '/' },
+  });
+
+  const content = `<div class="lp-bar">
+  <a class="lp-logo" href="${prefix || './'}" data-hover>
+    <img src="${ICON(prefix)}" alt="${escAttr(SITE.name)}" width="30" height="30">
+    <b>${esc(SITE.name)}</b>
+  </a>
+  <a class="lp-back" href="${prefix || './'}">Ir para o site &rarr;</a>
+</div>
+
+<!-- HERO + FORMULÁRIO -->
+<section class="lp-hero">
+  <div class="hero-grid"></div>
+  <div class="hero-glow"></div>
+  <div class="lp-wrap">
+    <div class="lp-grid">
+
+      <div>
+        <span class="lp-kick r up in">Guia gratuito &middot; B2B</span>
+        <h1 class="r up in d1">Marketing entrega.<br>Vendas reclama.<br><span class="g">E a meta não fecha.</span></h1>
+        <p class="lp-sub r up in d2">É o retrato mais comum das operações B2B que crescem rápido: uma área medida por
+        volume de leads, outra por receita fechada — e dois times remando em direções distintas dentro da mesma empresa.
+        <strong>${esc(book.title)}</strong> mostra como transformar isso em um único funil de receita, com critérios,
+        acordos e rotinas prontos para adaptar ao seu tamanho.</p>
+
+        <ul class="lp-gets r up in d3">
+          <li>Critérios objetivos de MQL e SQL para encerrar a discussão sobre &ldquo;lead ruim&rdquo;</li>
+          <li>Modelo pronto de SLA entre marketing e comercial, com metas por área</li>
+          <li>Matriz de objeções x conteúdo para acelerar o fechamento</li>
+          <li>Checklist de 8 passos para aplicar já nesta semana</li>
+        </ul>
+
+        <div class="lp-trust r up d4">
+          <div><b>15</b> páginas</div>
+          <div><b>5</b> capítulos + checklist</div>
+          <div><b>PDF</b> download imediato</div>
+        </div>
+      </div>
+
+      <div class="lp-card r right d1" id="form">
+        <div id="lpCardHead">
+          <img class="lp-cover" src="${capa}" alt="Capa do guia ${escAttr(book.title)}" width="118" height="167" decoding="async">
+          <h2>Receba o guia<br>agora</h2>
+          <p class="lp-cardsub">PDF &middot; 15 páginas &middot; Gratuito</p>
+        </div>
+
+        <form id="lpForm" data-material="${escAttr(book.slug)}" aria-label="Formulário para receber o guia">
+          <div class="field"><label for="lpNome">Nome completo*</label>
+            <input id="lpNome" type="text" name="nome" required maxlength="80" placeholder="Seu nome" autocomplete="name"></div>
+          <div class="field"><label for="lpEmail">E-mail corporativo*</label>
+            <input id="lpEmail" type="email" name="email" required maxlength="120" placeholder="voce@empresa.com" autocomplete="email"></div>
+          <div class="field"><label for="lpTelefone">WhatsApp*</label>
+            <input id="lpTelefone" type="tel" name="telefone" required maxlength="20" placeholder="(11) 9 0000-0000" autocomplete="tel"></div>
+          <div class="field"><label for="lpEmpresa">Empresa</label>
+            <input id="lpEmpresa" type="text" name="empresa" maxlength="80" placeholder="Nome da empresa" autocomplete="organization"></div>
+
+          <div class="lp-hp" aria-hidden="true">
+            <label for="lpSite">Não preencha este campo</label>
+            <input id="lpSite" type="text" name="site" tabindex="-1" autocomplete="off">
+          </div>
+
+          <div class="lp-consent">
+            <input id="lpConsent" type="checkbox" required>
+            <label for="lpConsent">Autorizo a BAM Assessoria a usar meus dados para enviar este material e
+            entrar em contato sobre seus serviços. Posso pedir a exclusão a qualquer momento.
+            <a href="${prefix}privacidade" target="_blank" rel="noopener noreferrer">Política de Privacidade</a>.</label>
+          </div>
+
+          <button type="submit" class="btn" data-hover><span>Quero o guia</span> <span class="ar">&rarr;</span></button>
+          <p class="form-note">Sem spam. Você recebe o material na hora, nesta mesma tela.</p>
+        </form>
+
+        <div class="lp-err" id="lpErr" role="alert"></div>
+
+        <div class="lp-done" id="lpDone" role="status">
+          <div class="lp-check"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12.5l5.5 5.5L20 7"/></svg></div>
+          <h2>Pronto!</h2>
+          <p>Seu guia está liberado. O arquivo abre no computador e no celular.</p>
+          <a class="btn" id="lpDownload" href="${pdf}" download data-hover><span>Baixar o PDF</span> <span class="ar">&darr;</span></a>
+          <a class="lp-alt" href="${wa}" target="_blank" rel="noopener noreferrer">Prefere conversar? Chamar no WhatsApp &rarr;</a>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</section>
+
+<!-- O QUE TEM DENTRO -->
+<section class="section">
+  <div class="wrap">
+    <div class="shead"><span class="idx r up">01 &mdash; O que tem dentro</span><h2 class="r up">Seis blocos, todos <span class="g">aplicáveis.</span></h2><p class="sub r up d1">Nada de teoria solta: cada capítulo termina em um critério, um modelo de acordo ou uma rotina que dá para levar para a próxima reunião.</p></div>
+    <div class="lp-chapters">
+      ${CHAPS.map(([n, t, d], i) => `<article class="lp-chap r up d${(i % 3) + 1}"><span class="n">${n}</span><h3>${esc(t)}</h3><p>${esc(d)}</p></article>`).join('\n      ')}
+    </div>
+  </div>
+</section>
+
+<!-- PARA QUEM É -->
+<section class="section alt">
+  <div class="wrap">
+    <div class="shead"><span class="idx r up">02 &mdash; Antes de baixar</span><h2 class="r up">Esse guia é para <span class="g">você?</span></h2></div>
+    <div class="lp-fit">
+      <div class="yes r left d1">
+        <h3>Faz sentido se</h3>
+        <ul>
+          <li>Sua empresa vende B2B e tem time comercial, mesmo que pequeno.</li>
+          <li>O comercial reclama da qualidade dos leads e o marketing do aproveitamento.</li>
+          <li>Ninguém sabe dizer, com número, quantos leads viram oportunidade real.</li>
+          <li>Você quer formalizar o que hoje só existe de forma informal.</li>
+        </ul>
+      </div>
+      <div class="no r right d2">
+        <h3>Talvez não seja a hora se</h3>
+        <ul>
+          <li>Você ainda não tem geração de demanda rodando de forma constante.</li>
+          <li>Sua operação é 100% B2C, com ticket baixo e venda sem consultor.</li>
+          <li>Você procura táticas de anúncio, e não estrutura de processo comercial.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- CHAMADA FINAL -->
+<section class="lp-final">
+  <div class="lp-wrap">
+    <h2 class="r up">Leva 30 segundos<br>para <span class="g">começar.</span></h2>
+    <p class="r up d1">Preencha o formulário e o PDF é liberado na hora, sem confirmação por e-mail e sem espera.</p>
+    <a href="#form" class="btn r up d2" data-hover><span>Receber o guia</span> <span class="ar">&uarr;</span></a>
+  </div>
+</section>
+
+<div class="lp-foot">
+  <p>&copy; ${new Date().getFullYear()} ${esc(SITE.name)} &middot; Material gratuito</p>
+  <div class="lp-fl">
+    <a href="${prefix}privacidade">Política de Privacidade</a>
+    <a href="#" data-cookies>Cookies</a>
+    <a href="${prefix || './'}">Site da BAM</a>
+    <a href="${prefix}blog/">Blog</a>
+  </div>
+</div>`;
+
+  const html = page({
+    prefix, bodyClass: 'lp', title: book.title + ' — guia gratuito | ' + SITE.name,
+    desc: `Guia gratuito em PDF: como unir marketing e comercial em um único funil de receita B2B — critérios de MQL e SQL, modelo de SLA, matriz de objeções e checklist para aplicar nesta semana.`,
+    path, active: null, jsonLd, ogType: 'article', content,
+    firebase: true, chrome: false,
+    extraScripts: `<script type="module" src="${prefix}js/lp-ebook.js"></script>\n`,
+  });
+
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(dir + '/index.html', html);
+  return path;
 }
 
 /* ===================== runner ===================== */
@@ -888,6 +1175,9 @@ writeFileSync('contato.html', buildContato());
 writeFileSync('privacidade.html', buildPrivacidade());
 writeFileSync('blog/post.html', buildPostViewer()); // visualizador de posts dinâmicos
 let n = 5;
+const lpEbook = buildLpEbook(); // landing page do material rico (se houver o JSON)
+if (lpEbook) n++;
+if (injectPortfolio()) n++; // galeria de portifolio.html (blocos entre marcadores)
 if (posts.length) {
   writeFileSync('blog/index.html', buildBlogIndex());
   n++;
@@ -905,17 +1195,18 @@ if (posts.length) {
 const REV = '2026-06-16';
 const urls = [
   { loc: '/', lastmod: REV, prio: '1.0' },
-  { loc: '/sobre.html', lastmod: REV, prio: '0.8' },
-  { loc: '/contato.html', lastmod: REV, prio: '0.8' },
-  { loc: '/portifolio.html', lastmod: '2026-06-17', prio: '0.9' },
-  { loc: '/privacidade.html', lastmod: REV, prio: '0.3' },
+  { loc: '/sobre', lastmod: REV, prio: '0.8' },
+  { loc: '/contato', lastmod: REV, prio: '0.8' },
+  { loc: '/portifolio', lastmod: '2026-06-17', prio: '0.9' },
+  { loc: '/privacidade', lastmod: REV, prio: '0.3' },
 ];
 if (posts.length) {
-  urls.push({ loc: '/blog/index.html', lastmod: REV, prio: '0.7' });
-  posts.forEach(p => urls.push({ loc: '/blog/' + p.slug + '.html', lastmod: p.date || REV, prio: '0.6' }));
+  urls.push({ loc: '/blog/', lastmod: REV, prio: '0.7' });
+  posts.forEach(p => urls.push({ loc: '/blog/' + p.slug, lastmod: p.date || REV, prio: '0.6' }));
 }
 ['trafego-pago', 'landing-pages', 'seo', 'design-identidade', 'redes-sociais', 'campanhas-sob-medida']
-  .forEach(s => urls.push({ loc: '/servicos/' + s + '.html', lastmod: '2026-06-24', prio: '0.8' }));
+  .forEach(s => urls.push({ loc: '/servicos/' + s, lastmod: '2026-06-24', prio: '0.8' }));
+if (lpEbook) urls.push({ loc: lpEbook, lastmod: '2026-08-18', prio: '0.9' });
 const sitemap = `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 ${urls.map(u => `  <url><loc>${SITE.url}${u.loc}</loc><lastmod>${u.lastmod}</lastmod><priority>${u.prio}</priority></url>`).join('\n')}
@@ -925,4 +1216,4 @@ writeFileSync('sitemap.xml', sitemap);
 writeFileSync('robots.txt', `User-agent: *\nAllow: /\n\nSitemap: ${SITE.url}/sitemap.xml\n`);
 
 console.log(`Gerado: ${n} páginas (${posts.length} posts de blog) + sitemap.xml + robots.txt.`);
-console.log(`Equipe: ${team.length} | Clientes: ${clients.length}`);
+console.log(`Equipe: ${team.length} | Clientes: ${clients.length} | Portfólio: ${works.length} peças (${deckWorks.length} no deck da home)`);

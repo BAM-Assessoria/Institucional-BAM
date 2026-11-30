@@ -10,6 +10,7 @@
   },
   "hosting": {
     "public": ".",
+    "cleanUrls": true,
     "ignore": [
       "firebase.json",
       ".firebaserc",
@@ -17,6 +18,7 @@
       "firestore.indexes.json",
       "storage.rules",
       "SETUP-BLOG.md",
+      "SETUP-APPCHECK-E-ANALYTICS.md",
       "README.md",
       "STATUS-E-PROXIMA-FASE.md",
       "public/**",
@@ -25,7 +27,11 @@
       ".claude/**",
       ".agents/**",
       "**/.*",
-      "**/node_modules/**"
+      "**/node_modules/**",
+      "PROMPT-*.txt",
+      "build.bat",
+      "skills-lock.json",
+      "portifolio/*.png"
     ]
   },
   "auth": {
